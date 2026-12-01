@@ -5,6 +5,8 @@
 //  Created by Zack on 11/24/25.
 //
 
+import AppKit
+import ApplicationServices
 import Combine
 import ServiceManagement
 import SwiftUI
@@ -13,8 +15,10 @@ enum TakeCtrlError: Error {
     case failedLaunchAtLoginToggle
 }
 
-@main
-struct TakeCtrlApp: App {
+struct TakeCtrlMenu: View {
+    @Binding private var hideFromMenuBar: Bool
+    private let onSizeChange: (CGSize) -> Void
+
     // State var to enable/disable entire app
     @State private var takeCtrlToggle: Bool = false
 
@@ -26,7 +30,7 @@ struct TakeCtrlApp: App {
 
     // State var to manage open at login preference
     @State private var openAtLoginPreference: Bool = LaunchAtLogin.isEnabled
-    @StateObject private var interceptor: ClickInterceptor
+    @ObservedObject private var interceptor: ClickInterceptor
 
     @State private var permissionTimer = Timer.publish(
         every: 1.0,
@@ -34,154 +38,150 @@ struct TakeCtrlApp: App {
         in: .common
     ).autoconnect()
 
-    init() {
-        let newInterceptor = ClickInterceptor()
-        var startSuccess = false
-
-        do {
-            try newInterceptor.start()
-            startSuccess = true
-            print("ClickInterceptor started successfully on launch.")
-        } catch {
-            print("Failed to start ClickInterceptor on launch: \(error)")
-        }
-
-        _interceptor = StateObject(wrappedValue: newInterceptor)
-        _takeCtrlToggle = State(initialValue: startSuccess)
+    init(
+        interceptor: ClickInterceptor,
+        hideFromMenuBar: Binding<Bool>,
+        onSizeChange: @escaping (CGSize) -> Void
+    ) {
+        self.interceptor = interceptor
+        _hideFromMenuBar = hideFromMenuBar
+        _takeCtrlToggle = State(initialValue: interceptor.isRunning)
+        self.onSizeChange = onSizeChange
     }
 
-    var body: some Scene {
-        MenuBarExtra {
-            VStack(alignment: .leading, spacing: 8) {
-                if !interceptor.getPermission() {
-                    Button(action: openAccessibilitySettings) {
-                        Label(
-                            "Open System Settings",
-                            systemImage: "exclamationmark.triangle.fill"
-                        )
-                        Spacer()
-                    }
-                    .buttonStyle(.accessoryBar)
-                } else {
-                    // Toggle entire app on/off
-                    HStack {
-                        Text("Enable TakeCtrl")
-                        Spacer()
-                        Toggle("", isOn: $takeCtrlToggle)
-                            .toggleStyle(.switch)
-                            .labelsHidden()
-                    }
-                    .padding([.leading, .trailing], 10)
-                    
-                    if takeCtrlToggle {
-                        Divider()
-                        
-                        // Toggle Control Modifier on/off
-                        HStack {
-                            Text("Control-Click Override")
-                            Spacer()
-                            Toggle("", isOn: $controlToggle)
-                                .toggleStyle(.switch)
-                                .labelsHidden()
-                        }
-                        .padding([.leading, .trailing], 10)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !interceptor.getPermission() {
+                Button(action: openAccessibilitySettings) {
+                    Label(
+                        "Open System Settings",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    Spacer()
+                }
+                .buttonStyle(.accessoryBar)
+            } else {
+                // Toggle entire app on/off
+                HStack {
+                    Text("Enable TakeCtrl")
+                    Spacer()
+                    Toggle("", isOn: $takeCtrlToggle)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+                .padding([.leading, .trailing], 10)
 
-                        // Toggle Shift Modifier on/off
-                        HStack {
-                            Text("Shift-Scroll Override")
-                            Spacer()
-                            Toggle("", isOn: $shiftToggle)
-                                .toggleStyle(.switch)
-                                .labelsHidden()
-                        }
-                        .padding([.leading, .trailing], 10)
-                    }
-
+                if takeCtrlToggle {
                     Divider()
-                    
-                    // Open at Login Toggle
+
+                    // Toggle Control Modifier on/off
                     HStack {
-                        Text("Open at Login")
+                        Text("Control-Click Override")
                         Spacer()
-                        Toggle("", isOn: $openAtLoginPreference)
+                        Toggle("", isOn: $controlToggle)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                    }
+                    .padding([.leading, .trailing], 10)
+
+                    // Toggle Shift Modifier on/off
+                    HStack {
+                        Text("Shift-Scroll Override")
+                        Spacer()
+                        Toggle("", isOn: $shiftToggle)
                             .toggleStyle(.switch)
                             .labelsHidden()
                     }
                     .padding([.leading, .trailing], 10)
                 }
 
-                Button(action: {
-                    NSApp.activate(ignoringOtherApps: true)
+                Divider()
 
-                    let credits = NSMutableAttributedString(
-                        string: "Created by Zack Dupree\n"
-                    )
-
-                    let linkText = NSAttributedString(
-                        string: "View Project on GitHub",
-                        attributes: [
-                            .link: URL(
-                                string:
-                                    "https://github.com/zacheri04/takectrl"
-                            )!,
-                            .foregroundColor: NSColor.linkColor,
-                            .underlineStyle: NSUnderlineStyle.single
-                                .rawValue,
-                        ]
-                    )
-
-                    credits.append(linkText)
-
-                    // Standard about page panel
-                    NSApp.orderFrontStandardAboutPanel(
-                        options: [
-                            .applicationName: "TakeCtrl",
-                            .credits: credits,
-                            .applicationVersion: Bundle.main.object(
-                                forInfoDictionaryKey:
-                                    "CFBundleShortVersionString"
-                            ) as? String ?? "Unknown",
-                        ]
-                    )
-                }) {
-                    Text("About")
+                // Open at Login Toggle
+                HStack {
+                    Text("Open at Login")
                     Spacer()
+                    Toggle("", isOn: $openAtLoginPreference)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
                 }
-                .buttonStyle(.accessoryBar)
-
-                // Quit application
-                Button(action: { NSApplication.shared.terminate(nil) }) {
-                    Text("Quit")
-                    Spacer()
-                }
-                .buttonStyle(.accessoryBar)
+                .padding([.leading, .trailing], 10)
             }
-            .onReceive(permissionTimer) { _ in
-                if interceptor.getPermission()
-                    && !interceptor.hasStartedOnce
-                {
-                    do {
-                        try interceptor.start()
-                        controlToggle = true
-                    } catch {
-                        print(error)
-                    }
-                }
 
-                openAtLoginPreference = LaunchAtLogin.isEnabled
+            HStack {
+                Text("Hide from Menu Bar")
+                Spacer()
+                Toggle("Hide from Menu Bar", isOn: $hideFromMenuBar)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
             }
-            .padding(8)
-        } label: {
-            // App icon in menu bar
-            let image: NSImage = {
-                let ratio = $0.size.height / $0.size.width
-                $0.size.height = 18
-                $0.size.width = 18 / ratio
-                return $0
-            }(NSImage(named: "AppIcon")!)
+            .padding([.leading, .trailing], 10)
 
-            Image(nsImage: image)
+            Button(action: {
+                NSApp.activate(ignoringOtherApps: true)
+
+                let credits = NSMutableAttributedString(
+                    string: "Created by Zack Dupree\n"
+                )
+
+                let linkText = NSAttributedString(
+                    string: "View Project on GitHub",
+                    attributes: [
+                        .link: URL(
+                            string:
+                                "https://github.com/zacheri04/takectrl"
+                        )!,
+                        .foregroundColor: NSColor.linkColor,
+                        .underlineStyle: NSUnderlineStyle.single
+                            .rawValue,
+                    ]
+                )
+
+                credits.append(linkText)
+
+                // Standard about page panel
+                NSApp.orderFrontStandardAboutPanel(
+                    options: [
+                        .applicationName: "TakeCtrl",
+                        .credits: credits,
+                        .applicationVersion: Bundle.main.object(
+                            forInfoDictionaryKey:
+                                "CFBundleShortVersionString"
+                        ) as? String ?? "Unknown",
+                    ]
+                )
+            }) {
+                Text("About")
+                Spacer()
+            }
+            .buttonStyle(.accessoryBar)
+
+            // Quit application
+            Button(action: { NSApplication.shared.terminate(nil) }) {
+                Text("Quit")
+                Spacer()
+            }
+            .buttonStyle(.accessoryBar)
         }
+        .onReceive(permissionTimer) { _ in
+            if interceptor.getPermission()
+                && !interceptor.hasStartedOnce
+            {
+                do {
+                    try interceptor.start()
+                    controlToggle = true
+                } catch {
+                    print(error)
+                }
+            }
+
+            openAtLoginPreference = LaunchAtLogin.isEnabled
+        }
+        .padding(8)
+        .frame(width: 320)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .onGeometryChange(for: CGSize.self, of: { $0.size }, action: onSizeChange)
         .onChange(of: takeCtrlToggle) {
             // Handle enabling/disabling interceptor while application running
             if takeCtrlToggle {
@@ -208,11 +208,13 @@ struct TakeCtrlApp: App {
                 print(error)
             }
         }
-        .menuBarExtraStyle(.window)
     }
 }
 
 func openAccessibilitySettings() {
+    let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+    _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+
     // Open System Settings to Privacy & Security -> Accessibility
     if let url = URL(
         string:
